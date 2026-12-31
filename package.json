@@ -1,0 +1,28 @@
+{
+  "name": "summit-study-planner",
+  "version": "1.0.0",
+  "description": "An exam planner with focus sessions, worked practice problems and a 12-week roadmap.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "build": "tsc --noEmit && esbuild main.tsx --bundle --minify --legal-comments=inline --target=es2022 --jsx=automatic --outfile=summit.js",
+    "test": "node --import tsx --test planner.test.ts",
+    "format": "prettier --write --print-width 100 --no-semi *.ts *.tsx *.css index.html",
+    "start": "esbuild --servedir=. --serve=127.0.0.1:8080"
+  },
+  "dependencies": {
+    "lucide-react": "1.31.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "esbuild": "0.28.0",
+    "prettier": "3.5.3",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  }
+}
