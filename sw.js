@@ -1,18 +1,20 @@
 // Only static, same-origin assets for this project belong in the offline cache.
 const scope = self.registration.scope
 const prefix = "summit-static:" + scope + ":"
-const cacheName = prefix + "2.0.3"
+const cacheName = prefix + "2.1.0"
 const index = new URL("index.html", scope).href
 const files = [
   "index.html",
-  "globals.css?v=5",
-  "access.css?v=5",
-  "summit.js?v=5",
-  "cinema.js?v=1",
+  "globals.css?v=6",
+  "access.css?v=6",
+  "summit.js?v=6",
+  "cinema.js?v=2",
   "DMSans_400Regular.woff",
   "DMSans_700Bold.woff",
   "Manrope_700Bold.woff",
   "dusk.webp",
+  "night-peak.webp",
+  "night-valley.webp",
   "favicon.svg",
   "manifest.webmanifest",
   "icon-32.png",

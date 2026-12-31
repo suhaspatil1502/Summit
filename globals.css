@@ -2348,9 +2348,7 @@ textarea {
   .summit-cinema-scene, .summit-cinema-title { animation: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .gate-scene { animation: summit-scene-in 1.1s ease-out both; }
   .gate-panel { animation: summit-panel-in .65s ease-out both; }
-  @keyframes summit-scene-in { from { background-position: 55% 50%; } to { background-position: 50% 50%; } }
   @keyframes summit-panel-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
   .panel, .card { transition: border-color .22s ease, box-shadow .22s ease, transform .22s ease; }
   @media (hover: hover) {
@@ -2358,4 +2356,4 @@ textarea {
   }
 }
 
-.summit-replay[hidden] { display: none; }
+#root[inert] .summit-replay { display: none; }

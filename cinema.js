@@ -2,11 +2,6 @@
 (() => {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
   const root = document.getElementById("root")
-  const replay = document.createElement("button")
-  replay.type = "button"
-  replay.className = "summit-replay"
-  replay.textContent = "▶ Replay intro"
-  document.body.append(replay)
 
   let overlay = null
   let timeout = 0
@@ -19,7 +14,6 @@
     overlay.remove()
     overlay = null
     if (root) root.inert = rootWasInert
-    replay.hidden = false
     if (previousFocus && previousFocus.isConnected) previousFocus.focus()
     previousFocus = null
   }
@@ -29,7 +23,6 @@
     previousFocus = document.activeElement
     rootWasInert = root ? root.inert : false
     if (root) root.inert = true
-    replay.hidden = true
 
     overlay = document.createElement("div")
     overlay.className = "summit-cinema"
@@ -54,7 +47,7 @@
     timeout = window.setTimeout(closeIntro, reducedMotion.matches ? 1800 : 3650)
   }
 
-  replay.addEventListener("click", playIntro)
+  window.addEventListener("summit:replay-intro", playIntro)
   document.addEventListener("keydown", (event) => {
     if (overlay && event.key === "Escape") closeIntro()
     if (overlay && event.key === "Tab") {

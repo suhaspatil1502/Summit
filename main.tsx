@@ -10,6 +10,7 @@ import {
   ArrowLeft,
 } from "lucide-react"
 import Summit from "./Summit"
+import LoginScene, { ReplayIntro } from "./LoginScene"
 import { type Profile, unlock, restoreProfile, createProfile, hasLegacy } from "./vault"
 import { InstallPrompt, useInstall, type Installer } from "./Install"
 import { dayKey } from "./model"
@@ -85,14 +86,9 @@ function Welcome({
   return (
     <main className="gate">
       <section className="gate-panel">
-        <div className="gate-scene">
-          <div className="gate-brand">
-            <img width={40} height={36} src="./favicon.svg" alt="" />
-            Summit
-          </div>
-          <div className="gate-caption">Study planner</div>
+        <LoginScene>
           <InstallPrompt installer={installer} />
-        </div>
+        </LoginScene>
         <div className="gate-side">
           <h1>
             {create ? "Create your profile" : restoring ? "Restore a backup" : "Welcome back"}
@@ -103,7 +99,7 @@ function Welcome({
               ? "Save your study history in this browser. Keep your password safe. It can’t be reset."
               : restoring
                 ? "Use your encrypted Summit backup and its original username and password. Existing profiles stay untouched."
-                : "Sign in to pick up your plan and browse your study history on this device."}
+                : "Sign in to continue your study plan."}
           </p>
           {restoring ? (
             <button className="link gate-back" disabled={busy} onClick={() => switchTo("login")}>
@@ -200,10 +196,7 @@ function Welcome({
             <UserRound size={17} />
             Continue as guest
           </button>
-          <small>
-            Guests can use all study tools. No history is available, and guest work is lost on exit
-            or reload.
-          </small>
+          <small>Guest sessions have no history. Leaving or reloading clears your work.</small>
           {!restoring && (
             <button
               className="link gate-restore"
@@ -244,6 +237,7 @@ function App() {
       ) : (
         <Summit initialTime={Date.now()} profile={user} exit={exit} installer={installer} />
       )}
+      {user !== undefined && <ReplayIntro />}
       {installer.dialog}
     </>
   )

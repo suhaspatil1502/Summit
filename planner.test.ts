@@ -518,3 +518,28 @@ test("Time budget controls calculate scenarios, clock windows, focus blocks and 
   assert.equal(comparisonCapMinutes("16h", open.availableWindow), 960)
   assert.equal(comparisonCapMinutes("20h", open.availableWindow), 1200)
 })
+
+import { loopMs, paintSky, peak, valley } from "./sky"
+
+test("Both pixel scenes line up after a loop, animate, and can resume from a frozen frame", () => {
+  for (const scene of [peak, valley]) {
+    function frame(time: number) {
+      const pixels: number[][] = []
+      const context = {
+        clearRect: (...bounds: number[]) => {
+          assert.deepEqual(bounds, [0, 0, scene.width, scene.height])
+        },
+        fillRect: (...box: number[]) => pixels.push(box),
+        createRadialGradient: () => ({ addColorStop() {} }),
+      }
+      paintSky(context as unknown as CanvasRenderingContext2D, scene, time)
+      assert(pixels.length > 0)
+      assert(pixels.flat().every(Number.isFinite))
+      return pixels
+    }
+    const start = frame(0)
+    assert.notDeepEqual(start, frame(2000))
+    assert.deepEqual(start, frame(0))
+    assert.deepEqual(start, frame(loopMs))
+  }
+})
