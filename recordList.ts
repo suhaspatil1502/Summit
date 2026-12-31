@@ -1,5 +1,5 @@
 import { getSubjects, duration, type DB, type Task } from "./model"
-import { planWeeks } from "./custom"
+import { formatGradeSummary, planWeeks } from "./custom"
 export interface Row {
   key: string
   day: string
@@ -92,10 +92,8 @@ export function records(db: DB, today: string) {
         const result = type === "attempt" ? value : { kind: type, value, day: "" }
         if (result.kind === "typing") add(result.day, "Typing", "Typing test", result.value)
         else {
-          const text = Object.entries(result.value)
-            .filter(([, v]) => v !== "")
-            .map(([k, v]) => name(k.slice(0, -1)) + (k.endsWith("i") ? " CIE " : " SEE ") + v)
-          if (text.length) add(result.day, "Grades", "Grade calculator", text.join(" · "))
+          const text = formatGradeSummary(result.value, name)
+          if (text) add(result.day, "Grades", "Grade calculator", text)
         }
       }
     }
@@ -103,11 +101,18 @@ export function records(db: DB, today: string) {
   return rows.reverse().sort((a, b) => b.day.localeCompare(a.day))
 }
 
-export function latest(db: DB, kind: "grades" | "typing") {
-  const attempt = Object.entries(db)
+export function latest(db: DB, kind: "grades" | "typing", term?: string) {
+  const attempts = Object.entries(db)
     .reverse()
-    .find(([k, v]) => k.startsWith("attempt:") && v?.kind === kind)
-  return attempt ? attempt[1].value : db[kind]
+    .filter(([k, v]) => k.startsWith("attempt:") && v?.kind === kind)
+  if (kind === "grades" && term) {
+    const exact = attempts.find(([, v]) => v.value?.term === term)
+    if (exact) return exact[1].value
+    const legacy = attempts.find(([, v]) => !v.value?.term)
+    if (legacy) return legacy[1].value
+    return db[kind]
+  }
+  return attempts[0] ? attempts[0][1].value : db[kind]
 }
 
 export function deletions(db: DB, today: string, entry?: Row) {

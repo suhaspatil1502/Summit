@@ -287,7 +287,18 @@ test("Manifest icon sizes match and the offline worker only serves this project"
   })
 })
 
-import { allTerms, courseIds, selectedGoals, planWeeks, topicEdits, termName } from "./custom"
+import {
+  allTerms,
+  courseIds,
+  selectedGoals,
+  planWeeks,
+  topicEdits,
+  termName,
+  gradeRows,
+  resetGradeRows,
+  gradeStats,
+  formatGradeSummary,
+} from "./custom"
 test("Students can add a semester, use its courses and keep earlier Semester 4 subjects", () => {
   const db = {
     terms: [...allTerms({}), { id: "spring", name: "Spring term" }],
@@ -353,4 +364,62 @@ test("Roadmap changes drive class-day suggestions and week history follows its m
   assert.equal(records(reordered, d)[0].detail, "Week 1")
   assert.equal(dayTasks(reordered, instruction, [], d, getSubjects(reordered))[0].title, "Practice")
   assert.equal(mergeRecords(db, deletions(db, d)).milestones.length, 2)
+})
+test("Grade calculator supports dynamic subjects, legacy marks, summaries and per-term history", () => {
+  const legacy = { dsi: "45", dse: "90", mathsi: "38" }
+  assert.deepEqual(gradeRows(legacy, ["ds", "maths"], subs), [
+    { id: "ds", name: "Data Structures", cie: "45", see: "90" },
+    { id: "maths", name: "Mathematics", cie: "38", see: "" },
+  ])
+  const saved = {
+    term: "3",
+    rows: [
+      { id: "ds", name: "DSA Honors", cie: "42.5", see: "95" },
+      { id: "extra", name: "Linear Algebra", cie: "35", see: "" },
+    ],
+  }
+  assert.deepEqual(gradeRows(saved, ["ds", "maths"], subs), saved.rows)
+  assert.deepEqual(resetGradeRows(saved.rows, ["ds", "maths"], subs), [
+    { id: "ds", name: "Data Structures", cie: "42.5", see: "95" },
+    { id: "maths", name: "Mathematics", cie: "", see: "" },
+  ])
+  assert.deepEqual(gradeStats("", ""), { needed: null, max: null, total: null })
+  assert.deepEqual(gradeStats("42.5", "95"), { needed: 95, max: null, total: 90 })
+  assert.deepEqual(gradeStats("39", ""), { needed: null, max: 89, total: null })
+  assert.deepEqual(gradeStats("45", "85.5"), { needed: 90, max: null, total: 87.75 })
+  assert.equal(
+    formatGradeSummary(saved, (id) => subs[id]?.name || "Personal"),
+    "DSA Honors CIE 42.5 · DSA Honors SEE 95 · Linear Algebra CIE 35",
+  )
+  assert.equal(
+    formatGradeSummary(
+      { term: "3", rows: [{ id: "extra", name: "Ethics", cie: "", see: "" }] },
+      (id) => subs[id]?.name || "Personal",
+    ),
+    "Ethics",
+  )
+  const db = {
+    "attempt:1": { day, kind: "grades", value: { dsi: "40" } },
+    "attempt:2": { day, kind: "grades", value: saved },
+    "attempt:3": {
+      day,
+      kind: "grades",
+      value: { term: "4", rows: [{ id: "ml", name: "ML", cie: "48", see: "" }] },
+    },
+  }
+  assert.deepEqual(latest(db, "grades", "3"), saved)
+  assert.deepEqual(latest(db, "grades", "4"), db["attempt:3"].value)
+  assert.deepEqual(latest(db, "grades", "5"), db["attempt:1"].value)
+  const history = records(db, day)
+  assert.equal(history.length, 3)
+  assert(history.some((r) => r.detail.includes("DSA Honors CIE 42.5")))
+  const removed = mergeRecords(
+    db,
+    deletions(
+      db,
+      day,
+      history.find((r) => r.key === "attempt:2"),
+    ),
+  )
+  assert.deepEqual(latest(removed, "grades", "3"), db["attempt:1"].value)
 })

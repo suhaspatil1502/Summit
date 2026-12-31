@@ -66,3 +66,83 @@ export function academicEdit(db: DB) {
     db.roadmapStart
   )
 }
+
+export type GradeRow = { id: string; name: string; cie: string; see: string }
+export type GradeRecord = { term?: string; rows: GradeRow[] }
+
+const isRecord = (v: unknown): v is Record<string, any> =>
+  !!v && typeof v === "object" && !Array.isArray(v)
+
+export function gradeRows(
+  saved: unknown,
+  courses: string[],
+  subs: Record<string, Subject>,
+): GradeRow[] {
+  if (isRecord(saved) && Array.isArray(saved.rows)) {
+    return saved.rows.map((r: any, i: number) => ({
+      id: typeof r?.id === "string" && r.id ? r.id : "row-" + i,
+      name: String(r?.name ?? ""),
+      cie: String(r?.cie ?? ""),
+      see: String(r?.see ?? ""),
+    }))
+  }
+  const legacy = isRecord(saved) ? saved : {}
+  return courses.map((k) => ({
+    id: k,
+    name: subs[k]?.name || k,
+    cie: String(legacy[k + "i"] ?? ""),
+    see: String(legacy[k + "e"] ?? ""),
+  }))
+}
+
+export function resetGradeRows(
+  current: GradeRow[],
+  courses: string[],
+  subs: Record<string, Subject>,
+): GradeRow[] {
+  const byId = new Map(current.map((r) => [r.id, r]))
+  return courses.map((k) => {
+    const prev = byId.get(k)
+    return {
+      id: k,
+      name: subs[k]?.name || k,
+      cie: prev?.cie ?? "",
+      see: prev?.see ?? "",
+    }
+  })
+}
+
+export function gradeStats(
+  cie: string,
+  see: string,
+): { needed: number | null; max: number | null; total: number | null } {
+  let needed: number | null = null
+  let max: number | null = null
+  if (cie !== "") {
+    const c = Number(cie)
+    const n = 2 * (90 - c)
+    if (n > 100) max = c + 50
+    else needed = n
+  }
+  const total = cie === "" || see === "" ? null : Number(cie) + Number(see) / 2
+  return { needed, max, total }
+}
+
+export function formatGradeSummary(value: unknown, nameOf: (id: string) => string): string {
+  if (!isRecord(value)) return ""
+  if (Array.isArray(value.rows)) {
+    const marks: string[] = []
+    const names: string[] = []
+    for (const r of value.rows as any[]) {
+      const label = String(r?.name ?? "").trim() || nameOf(String(r?.id ?? ""))
+      if (label) names.push(label)
+      if (r?.cie !== "" && r?.cie != null) marks.push(label + " CIE " + r.cie)
+      if (r?.see !== "" && r?.see != null) marks.push(label + " SEE " + r.see)
+    }
+    return (marks.length ? marks : names).join(" · ")
+  }
+  return Object.entries(value)
+    .filter(([, v]) => v !== "" && v != null)
+    .map(([k, v]) => nameOf(k.slice(0, -1)) + (k.endsWith("i") ? " CIE " : " SEE ") + v)
+    .join(" · ")
+}

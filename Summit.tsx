@@ -2471,12 +2471,14 @@ export default function Summit({
           }
         />,
       )
-    if (kind === "grades")
+    if (kind === "grades") {
+      const gradeTerm = active === 2 ? selectedTerm.id : currentTerm
       return wrap(
         "O grade calculator",
         <Grades
           courses={active === 2 ? courseIds(db, selectedTerm.id, subs) : currentCourses}
-          db={guest ? {} : { grades: latest(db, "grades") }}
+          term={gradeTerm}
+          db={guest ? {} : { grades: latest(db, "grades", gradeTerm) }}
           subs={subs}
           save={(v) =>
             guest
@@ -2489,6 +2491,7 @@ export default function Summit({
         />,
         true,
       )
+    }
     return null
   }
   return (

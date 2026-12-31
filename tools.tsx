@@ -1,11 +1,13 @@
 import { useState, useRef, useEffect, type ReactNode } from "react"
-import { X, RotateCcw } from "lucide-react"
+import { X, RotateCcw, Plus, Trash2 } from "lucide-react"
 import { type Subject } from "./content"
+import { gradeRows, resetGradeRows, gradeStats, type GradeRow, type GradeRecord } from "./custom"
 import {
   type Exam,
   type Config,
   type Task,
   type DB,
+  uid,
   attendance,
   minutes,
   md,
@@ -64,66 +66,172 @@ export function Grades({
   subs,
   save,
   courses,
+  term,
 }: {
   db: DB
   subs: Record<string, Subject>
-  save: (r: DB) => void
+  save: (r: GradeRecord) => void
   courses: string[]
+  term?: string
 }) {
-  const [marks, set] = useState<DB>(db.grades || {})
+  const [rows, setRows] = useState<GradeRow[]>(() => gradeRows(db.grades, courses, subs))
+  const [error, setError] = useState("")
+  const focusId = useRef("")
+  const nameInputs = useRef<Record<string, HTMLInputElement | null>>({})
+
+  useEffect(() => {
+    if (!focusId.current) return
+    nameInputs.current[focusId.current]?.focus()
+    focusId.current = ""
+  }, [rows])
+
+  const customized =
+    rows.length !== courses.length ||
+    rows.some((r, i) => r.id !== courses[i] || r.name !== (subs[courses[i]]?.name || courses[i]))
+
+  function addRow() {
+    const id = uid()
+    focusId.current = id
+    setError("")
+    setRows((prev) => [...prev, { id, name: "", cie: "", see: "" }])
+  }
+
+  function updateRow(id: string, field: "name" | "cie" | "see", value: string) {
+    setError("")
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)))
+  }
+
+  function removeRow(id: string) {
+    setError("")
+    setRows((prev) => prev.filter((r) => r.id !== id))
+  }
+
+  function resetRows() {
+    setError("")
+    setRows((prev) => resetGradeRows(prev, courses, subs))
+  }
+
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        save(marks)
+        if (!rows.length) return
+        if (rows.some((r) => !r.name.trim())) {
+          setError("Enter a name for every subject or remove empty rows.")
+          return
+        }
+        save({
+          ...(term ? { term } : {}),
+          rows: rows.map((r) => ({ ...r, name: r.name.trim() })),
+        })
       }}
     >
       <p className="helper">
         For 50/50 theory courses with a 90-point O target, the written exam contributes half of your
         raw score. Confirm your scheme before using this estimate.
       </p>
-      {!courses.length && <p className="notice">Add subjects to this semester first.</p>}
-      <div className="grades">
-        <div className="grade-row">
-          <b>Subject</b>
-          <b>CIE / 50</b>
-          <b>SEE / 100</b>
-          <b>Needed</b>
-          <b>Total</b>
-        </div>
-        {courses.map((k) => {
-          const cie = marks[k + "i"] ?? "",
-            raw = marks[k + "e"] ?? "",
-            needed = 2 * (90 - Number(cie))
-          return (
-            <div className="grade-row" key={k}>
-              <span>{subs[k].name}</span>
-              {["i", "e"].map((s) => (
+      {!rows.length && (
+        <p className="notice">No subjects yet. Add a subject below to calculate grades.</p>
+      )}
+      {rows.length > 0 && (
+        <div className="grades">
+          <div className="grade-row grade-head">
+            <b>Subject</b>
+            <b>CIE / 50</b>
+            <b>SEE / 100</b>
+            <b>Needed</b>
+            <b>Total</b>
+            <span aria-hidden="true" />
+          </div>
+          {rows.map((row) => {
+            const { needed, max, total } = gradeStats(row.cie, row.see)
+            const label = row.name.trim() || "Subject"
+            return (
+              <div className="grade-row" key={row.id}>
                 <input
-                  type="number"
-                  key={s}
-                  aria-label={subs[k].name + (s === "i" ? " internal" : " exam")}
-                  min="0"
-                  max={s === "i" ? 50 : 100}
-                  value={marks[k + s] ?? ""}
-                  onChange={(e) => set({ ...marks, [k + s]: e.target.value })}
-                  step="0.5"
-                  placeholder="–"
+                  type="text"
+                  className="grade-name"
+                  ref={(el) => {
+                    nameInputs.current[row.id] = el
+                  }}
+                  aria-label="Subject name"
+                  maxLength={55}
+                  placeholder="Subject name"
+                  value={row.name}
+                  onChange={(e) => updateRow(row.id, "name", e.target.value)}
                 />
-              ))}
-              <b className={needed > 100 && cie !== "" ? "warm" : "violet"}>
-                {cie === "" ? "–" : needed > 100 ? "Max " + (Number(cie) + 50) : needed}
-              </b>
-              <b>{cie === "" || raw === "" ? "–" : Number(cie) + Number(raw) / 2}</b>
-            </div>
-          )
-        })}
+                <div className="grade-cell grade-cie">
+                  <span className="grade-mobile-label">CIE / 50</span>
+                  <input
+                    type="number"
+                    aria-label={label + " internal"}
+                    min="0"
+                    max={50}
+                    value={row.cie}
+                    onChange={(e) => updateRow(row.id, "cie", e.target.value)}
+                    step="0.5"
+                    placeholder="–"
+                  />
+                </div>
+                <div className="grade-cell grade-see">
+                  <span className="grade-mobile-label">SEE / 100</span>
+                  <input
+                    type="number"
+                    aria-label={label + " exam"}
+                    min="0"
+                    max={100}
+                    value={row.see}
+                    onChange={(e) => updateRow(row.id, "see", e.target.value)}
+                    step="0.5"
+                    placeholder="–"
+                  />
+                </div>
+                <div className="grade-cell grade-needed">
+                  <span className="grade-mobile-label">Needed</span>
+                  <b className={max !== null ? "warm" : "violet"}>
+                    {max !== null ? "Max " + max : needed !== null ? needed : "–"}
+                  </b>
+                </div>
+                <div className="grade-cell grade-total">
+                  <span className="grade-mobile-label">Total</span>
+                  <b>{total === null ? "–" : total}</b>
+                </div>
+                <button
+                  type="button"
+                  className="icon grade-remove"
+                  aria-label={"Remove " + (row.name.trim() || "subject")}
+                  title="Remove subject"
+                  onClick={() => removeRow(row.id)}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      <div className="grade-actions">
+        <button type="button" className="secondary" onClick={addRow}>
+          <Plus size={16} />
+          Add subject
+        </button>
+        {courses.length > 0 && customized && (
+          <button type="button" className="link" onClick={resetRows}>
+            <RotateCcw size={15} />
+            Reset to semester
+          </button>
+        )}
       </div>
+      {error && (
+        <div className="notice" role="alert">
+          {error}
+        </div>
+      )}
       <small>
         Needed is the raw written mark to reach 90. Max shows the highest possible total if 90 is
         out of reach. No rounding applied.
       </small>
-      <button disabled={!courses.length} className="primary">
+      <button type="submit" disabled={!rows.length} className="primary">
         Save marks
       </button>
     </form>

@@ -1257,19 +1257,39 @@ textarea {
 }
 .grade-row {
   display: grid;
-  grid-template-columns: 1.6fr 1fr 1fr 1fr 0.7fr;
-  gap: 10px;
+  grid-template-columns:
+    minmax(140px, 1.85fr) minmax(66px, 0.9fr) minmax(66px, 0.9fr) minmax(64px, 0.85fr)
+    minmax(46px, 0.65fr) 34px;
+  gap: 8px;
   align-items: center;
   font-size: 0.925rem;
   margin-top: 9px;
   overflow-wrap: anywhere;
 }
-.grade-row:first-child {
+.grade-head {
   font-size: 0.86rem;
   color: var(--muted);
 }
 .grade-row input {
-  padding: 7px;
+  padding: 7px 9px;
+  min-height: 40px;
+}
+.grade-cell {
+  min-width: 0;
+}
+.grade-mobile-label {
+  display: none;
+}
+.grade-remove:hover {
+  color: #ffaaa6;
+}
+.grade-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
 }
 .typing .passage {
   padding: 14px;
@@ -1853,16 +1873,54 @@ textarea {
   .modal-in {
     padding: 18px;
   }
-  .grade-row {
-    font-size: 0.798rem;
-    gap: 5px;
-    grid-template-columns: 1.4fr 1fr 1fr 1fr 0.72fr;
+  .grade-head {
+    display: none;
   }
-  .grade-row:first-child {
-    font-size: 0.75rem;
+  .grade-row {
+    font-size: 0.84rem;
+    gap: 8px 6px;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.45fr) 34px;
+    padding: 11px;
+    border-radius: 12px;
+    background: #131622;
+    border: 1px solid #2b2e40;
+  }
+  .grade-name {
+    grid-column: 1 / 5;
+    grid-row: 1;
+  }
+  .grade-remove {
+    grid-column: 5;
+    grid-row: 1;
+  }
+  .grade-cie {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .grade-see {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .grade-needed {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .grade-total {
+    grid-column: 4 / 6;
+    grid-row: 2;
+  }
+  .grade-cell {
+    display: grid;
+    gap: 4px;
+  }
+  .grade-mobile-label {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--muted);
+    font-weight: 600;
   }
   .grade-row input {
-    padding: 6px;
+    padding: 6px 8px;
     appearance: textfield;
   }
   .grade-row input::-webkit-inner-spin-button {
@@ -1920,9 +1978,6 @@ textarea {
   }
   .week .panel-top {
     flex-wrap: wrap;
-  }
-  .grade-row {
-    font-size: 0.75rem;
   }
   .timer-panel {
     padding-inline: 15px;
