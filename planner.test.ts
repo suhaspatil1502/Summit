@@ -298,6 +298,12 @@ import {
   resetGradeRows,
   gradeStats,
   formatGradeSummary,
+  defaultBudgetPrefs,
+  normalizeBudgetPrefs,
+  scenarioCampusMinutes,
+  durationBetween,
+  computeTimeBudget,
+  comparisonCapMinutes,
 } from "./custom"
 test("Students can add a semester, use its courses and keep earlier Semester 4 subjects", () => {
   const db = {
@@ -422,4 +428,93 @@ test("Grade calculator supports dynamic subjects, legacy marks, summaries and pe
     ),
   )
   assert.deepEqual(latest(removed, "grades", "3"), db["attempt:1"].value)
+})
+test("Time budget controls calculate scenarios, clock windows, focus blocks and overbooking", () => {
+  assert.deepEqual(normalizeBudgetPrefs(null), defaultBudgetPrefs)
+  assert.deepEqual(
+    normalizeBudgetPrefs({ sleepMin: 1200, personalMin: -10, travelMin: 90, capMode: "bad" }),
+    {
+      ...defaultBudgetPrefs,
+      sleepMin: 960,
+      personalMin: 0,
+      travelMin: 90,
+      capMode: "20h",
+    },
+  )
+  const prefs = { ...defaultBudgetPrefs, classMin: 420, writtenMin: 240, labMin: 150 }
+  assert.deepEqual(
+    scenarioCampusMinutes("schedule", [{ time: "09:00", end: "15:00" }], exams, day, prefs),
+    { campusMin: 360, start: "09:00", estimated: false },
+  )
+  assert.deepEqual(scenarioCampusMinutes("leave", [], exams, day, prefs), {
+    campusMin: 0,
+    start: "09:00",
+    estimated: false,
+  })
+  assert.deepEqual(scenarioCampusMinutes("written", [], exams, day, prefs), {
+    campusMin: 210,
+    start: "08:30",
+    estimated: false,
+  })
+  assert.deepEqual(scenarioCampusMinutes("lab", [], [], day, prefs), {
+    campusMin: 150,
+    start: "13:00",
+    estimated: true,
+  })
+  assert.deepEqual(scenarioCampusMinutes("classes", [], exams, day, prefs), {
+    campusMin: 420,
+    start: "09:00",
+    estimated: false,
+  })
+  assert.equal(durationBetween("09:00", "17:00"), 480)
+  assert.equal(durationBetween("08:00", "23:00"), 720)
+  assert.equal(durationBetween("17:00", "09:00"), null)
+  assert.equal(durationBetween("bad", "17:00"), null)
+
+  const open = computeTimeBudget({
+    sleepMin: 480,
+    personalMin: 180,
+    travelMin: 60,
+    campusMin: 360,
+    idleMin: 60,
+    studyMin: 115,
+    focusLen: 25,
+    breakLen: 5,
+  })
+  assert.equal(open.activeStudy, 415)
+  assert.equal(open.awake, 960)
+  assert.equal(open.availableWindow, 720)
+  assert.equal(open.spare, 245)
+  assert.equal(open.focusBlocks, 4)
+  assert.equal(open.spareBlocks, 8)
+  const pctSum =
+    open.segments.sleep +
+    open.segments.campus +
+    open.segments.study +
+    open.segments.life +
+    open.segments.free
+  assert(Math.abs(pctSum - 100) < 1e-9)
+
+  const over = computeTimeBudget({
+    sleepMin: 480,
+    personalMin: 240,
+    travelMin: 120,
+    campusMin: 480,
+    idleMin: 900,
+    studyMin: 240,
+  })
+  assert.equal(over.idle, 480)
+  assert.equal(over.activeStudy, 240)
+  assert.equal(over.spare, -120)
+  assert.equal(over.spareBlocks, 0)
+  assert.equal(over.segments.free, 0)
+  assert(
+    over.segments.sleep + over.segments.campus + over.segments.study + over.segments.life <=
+      100.0001,
+  )
+
+  assert.equal(comparisonCapMinutes("mine", open.availableWindow), 720)
+  assert.equal(comparisonCapMinutes("12h", open.availableWindow), 720)
+  assert.equal(comparisonCapMinutes("16h", open.availableWindow), 960)
+  assert.equal(comparisonCapMinutes("20h", open.availableWindow), 1200)
 })

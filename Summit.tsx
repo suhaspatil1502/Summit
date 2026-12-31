@@ -2461,7 +2461,19 @@ export default function Summit({
       )
     }
     if (kind === "budget")
-      return wrap("Compare time budgets", <Budget d={d} c={cfg} exams={exams} tasks={list(d)} />)
+      return wrap(
+        "Compare time budgets",
+        <Budget
+          d={d}
+          c={cfg}
+          exams={exams}
+          tasks={list(d)}
+          tasksFor={list}
+          saved={db.budget}
+          onSave={(budget) => patch({ budget })}
+        />,
+        true,
+      )
     if (kind === "typing")
       return wrap(
         "Typing test",
