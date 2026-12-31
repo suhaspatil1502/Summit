@@ -518,3 +518,77 @@ test("Time budget controls calculate scenarios, clock windows, focus blocks and 
   assert.equal(comparisonCapMinutes("16h", open.availableWindow), 960)
   assert.equal(comparisonCapMinutes("20h", open.availableWindow), 1200)
 })
+
+import { loopMs, paintSky, peak, valley } from "./sky"
+
+test("Both pixel scenes line up after a loop, animate, and can resume from a frozen frame", () => {
+  for (const scene of [peak, valley]) {
+    function frame(time: number) {
+      const pixels: number[][] = []
+      const context = {
+        clearRect: (...bounds: number[]) => {
+          assert.deepEqual(bounds, [0, 0, scene.width, scene.height])
+        },
+        fillRect: (...box: number[]) => pixels.push(box),
+        createRadialGradient: () => ({ addColorStop() {} }),
+      }
+      paintSky(context as unknown as CanvasRenderingContext2D, scene, time)
+      assert(pixels.length > 0)
+      assert(pixels.flat().every(Number.isFinite))
+      return pixels
+    }
+    const start = frame(0)
+    assert.notDeepEqual(start, frame(2000))
+    assert.deepEqual(start, frame(0))
+    assert.deepEqual(start, frame(loopMs))
+  }
+})
+
+import { createImpact, duration } from "./impact.js"
+
+test("The asteroid breaks into the form, reveals the underlying page and can replay", () => {
+  type Box = [number, number, number, number]
+  const cutouts: Box[] = []
+  const outlines: Box[] = []
+  let pixels = 0
+  function surface(width: number, height: number) {
+    const gradient = () => ({ addColorStop() {} })
+    const ctx = {
+      canvas: { width, height },
+      createLinearGradient: gradient,
+      createRadialGradient: gradient,
+      clearRect(...box: Box) { cutouts.push(box) },
+      roundRect(x: number, y: number, w: number, h: number) { outlines.push([x, y, w, h]) },
+      fillRect(x: number, y: number) {
+        assert(Number.isFinite(x + y))
+        pixels++
+      },
+      beginPath() {}, fill() {}, stroke() {}, drawImage() {},
+    }
+    return { width, height, getContext: () => ctx }
+  }
+  for (const [width, height] of [[286, 619], [609, 430]]) {
+    const area = { x: 0, y: 0, w: width, h: height, r: 0 }
+    const field = { x: 25, y: 150, w: 215, h: 35, r: 8 }
+    const scene = createImpact(surface(width, height), surface, null)
+    scene.setLayout({ panel: area, fields: [field] })
+    function draw(time: number) {
+      pixels = 0
+      outlines.length = cutouts.length = 0
+      scene.paint(time)
+      return pixels
+    }
+    const logo = draw(0.65)
+    assert(logo > 0)
+    assert(draw(1.7) > logo)
+    assert(draw(2) > logo)
+    assert.equal(outlines.length, 0)
+    draw(3.32)
+    assert.deepEqual(outlines[1], [field.x, field.y, field.w, field.h])
+    draw(4)
+    assert(cutouts.length > 10)
+    assert.equal(draw(duration), 0)
+    assert.deepEqual(cutouts, [[0, 0, width, height]])
+    assert.equal(draw(0.65), logo)
+  }
+})

@@ -162,6 +162,7 @@ export function InstallPrompt({ installer }: { installer: Installer }) {
         <span>Study offline, too.</span>
       </div>
       <button className="primary" onClick={installer.install}>
+        <Download size={15} aria-hidden />
         Install
       </button>
       <button
