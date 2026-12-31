@@ -5,6 +5,7 @@ export type Subject = {
   topics: string[]
   lab?: string
   custom?: boolean
+  term?: string
 }
 export type Topic = [string, string, string, string?]
 export const bank: Record<string, Topic[]> = {

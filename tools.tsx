@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, type ReactNode } from "react"
 import { X, RotateCcw } from "lucide-react"
-import { type Subject, baseCourses } from "./content"
+import { type Subject } from "./content"
 import {
   type Exam,
   type Config,
@@ -63,10 +63,12 @@ export function Grades({
   db,
   subs,
   save,
+  courses,
 }: {
   db: DB
   subs: Record<string, Subject>
   save: (r: DB) => void
+  courses: string[]
 }) {
   const [marks, set] = useState<DB>(db.grades || {})
   return (
@@ -80,6 +82,7 @@ export function Grades({
         For 50/50 theory courses with a 90-point O target, the written exam contributes half of your
         raw score. Confirm your scheme before using this estimate.
       </p>
+      {!courses.length && <p className="notice">Add subjects to this semester first.</p>}
       <div className="grades">
         <div className="grade-row">
           <b>Subject</b>
@@ -88,7 +91,7 @@ export function Grades({
           <b>Needed</b>
           <b>Total</b>
         </div>
-        {[...baseCourses, ...Object.keys(subs).filter((k) => subs[k].custom)].map((k) => {
+        {courses.map((k) => {
           const cie = marks[k + "i"] ?? "",
             raw = marks[k + "e"] ?? "",
             needed = 2 * (90 - Number(cie))
@@ -120,7 +123,9 @@ export function Grades({
         Needed is the raw written mark to reach 90. Max shows the highest possible total if 90 is
         out of reach. No rounding applied.
       </small>
-      <button className="primary">Save marks</button>
+      <button disabled={!courses.length} className="primary">
+        Save marks
+      </button>
     </form>
   )
 }
@@ -190,7 +195,7 @@ export function Budget({
         Keep this comparison separate from your timetable.
       </p>
       <div className="breakdown">
-        {["Study leave", "Written SEE", "Lab exam", "Semester 4"].map((label, i) => {
+        {["Study leave", "Written SEE", "Lab exam", "Regular classes"].map((label, i) => {
           const ex = exams.find((e) => e.type === (i === 1 ? "Written" : "Lab") && e.day >= d)
           const m = i === 0 ? 0 : i === 3 ? 480 : ex ? minutes(ex.end) - minutes(ex.report) : null
           return (

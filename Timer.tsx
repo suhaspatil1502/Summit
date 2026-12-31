@@ -11,7 +11,8 @@ type Clock = {
   id: string
 }
 export function useTimer(
-  id: string,
+  previous: Clock | undefined,
+  remember: (t: Clock) => void,
   lengths: number[],
   record: (a: Session) => void,
   notify: (m: string) => void,
@@ -24,17 +25,14 @@ export function useTimer(
     task,
     id: "",
   })
-  const [timer, set] = useState<Clock>(fresh()),
-    [now, tick] = useState(0)
-  const key = id + "-timer"
+  const [timer, set] = useState<Clock>(previous || fresh()),
+    [now, tick] = useState(Date.now)
   const current = useRef(timer)
   const save = (t: Clock) => {
     current.current = t
     set(t)
     tick(Date.now())
-    try {
-      localStorage.setItem(key, JSON.stringify(t))
-    } catch {}
+    remember(t)
   }
   function log(t: Clock, sec: number) {
     if (t.mode === 0 && sec > 0 && t.id)
@@ -61,14 +59,8 @@ export function useTimer(
     } else tick(now)
   }
   useEffect(() => {
-    try {
-      const recover = JSON.parse(localStorage.getItem(key) || "null")
-      if (recover) {
-        save(recover)
-        pulse()
-      }
-    } catch {}
-  }, [key])
+    pulse()
+  }, [])
   useEffect(() => {
     if (!timer.end) return
     const iv = setInterval(pulse, 400)
@@ -82,7 +74,8 @@ export function useTimer(
     }
   })
   useEffect(() => {
-    if (!current.current.id) save(fresh(current.current.mode, current.current.task))
+    if (!current.current.id && current.current.length !== lengths[current.current.mode] * 60)
+      save(fresh(current.current.mode, current.current.task))
   }, [lengths.join(",")])
   const remaining = (t: Clock) =>
     t.end ? Math.max(0, Math.ceil((t.end - Date.now()) / 1000)) : t.left

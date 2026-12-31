@@ -104,3 +104,253 @@ test("Every practice question has a solution and every roadmap has milestones", 
   assert.equal(Object.keys(paths).length, 7)
   for (const path of Object.values(paths)) assert(path.tasks.length)
 })
+
+import { readFileSync, existsSync } from "node:fs"
+import { runInNewContext } from "node:vm"
+import {
+  createProfile,
+  hasLegacy,
+  unlock,
+  persist,
+  restoreProfile,
+  seal,
+  mergeRecords,
+} from "./vault"
+import { latest, records, deletions } from "./recordList"
+
+function memoryStore(): Storage {
+  const m = new Map<string, string>()
+  return {
+    getItem: (k) => m.get(k) ?? null,
+    setItem: (k, v) => {
+      m.set(k, v)
+    },
+    removeItem: (k) => {
+      m.delete(k)
+    },
+    clear: () => m.clear(),
+    key: (i) => [...m.keys()][i] ?? null,
+    get length() {
+      return m.size
+    },
+  }
+}
+test("Profiles require the correct login, protect stored work and stay separate", async () => {
+  const store = memoryStore()
+  const p = await createProfile(store, "Student One", "test phrase one", day)
+  const q = await createProfile(store, "Student Two", "test phrase two", day)
+  await persist(store, p, { first: day, "notes:sample": "sample private note" })
+  assert(!store.getItem(p.address)!.includes("sample private note"))
+  assert(!store.getItem(p.address)!.includes("test phrase one"))
+  assert.equal(
+    (await unlock(store, " student ONE ", "test phrase one")).data["notes:sample"],
+    "sample private note",
+  )
+  assert.equal((await unlock(store, q.name, "test phrase two")).data["notes:sample"], undefined)
+  await assert.rejects(unlock(store, p.name, "wrong password"))
+  await assert.rejects(createProfile(store, "Student one", "different name", day))
+  const other = await unlock(store, p.name, "test phrase one")
+  await persist(store, p, { first: day, typing: "70 WPM" })
+  await assert.rejects(persist(store, other, { first: day }), /another tab/)
+  assert.equal(store.getItem(p.address), p.raw)
+})
+test("Earlier records move by choice only. A backup restores with the original login and cannot replace existing work", async () => {
+  const store = memoryStore()
+  store.setItem("summit-planner-v1", JSON.stringify({ first: day, typing: "90 WPM" }))
+  store.setItem("summit-planner-v1-timer", JSON.stringify({ id: "clock" }))
+  assert(hasLegacy(store))
+  const empty = await createProfile(store, "Different", "sample test", day)
+  assert.equal(empty.data.typing, undefined)
+  assert(hasLegacy(store))
+  const profile = await createProfile(store, "Earlier", "sample password", day, true)
+  assert(!hasLegacy(store))
+  assert.equal(profile.data.timer.id, "clock")
+  const copy = await seal(profile, profile.data)
+  const other = memoryStore()
+  await assert.rejects(restoreProfile(other, "Earlier", "incorrect", copy))
+  assert.equal(other.length, 0)
+  const restored = await restoreProfile(other, "Earlier", "sample password", copy)
+  assert.deepEqual(restored.data, profile.data)
+  await assert.rejects(restoreProfile(other, "Earlier", "sample password", copy), /already in use/)
+})
+test("History covers all dates and deletion affects only its record or the chosen profile's past", () => {
+  const old = move(day, -300),
+    future = move(day, 4)
+  const db = {
+    first: old,
+    config: cfg,
+    "course:demo": { name: "Demo", topics: ["Lesson"] },
+    ["day:" + day]: [{ id: "live", title: "Live", sub: "ds", min: 5, done: true }],
+    ["day:" + old]: [{ id: "past", title: "Past", sub: "ds", min: 5, done: true }],
+    ["day:" + future]: [{ id: "next", title: "Later", sub: "ds", min: 5 }],
+    ["notes:" + day + ":live"]: "Today’s note",
+    ["notes:" + future + ":next"]: "Future note",
+    "exam:old": { day: old, title: "Earlier paper" },
+    "exam:next": { day: future, title: "Upcoming paper" },
+    "log:l": { day: old, seconds: 78, label: "Focus", sub: "ds" },
+    "test:t": { day, score: 48, max: 50, title: "Quiz" },
+    "error:m": { day, sub: "ds", note: "Mistake", fixed: "Review" },
+    "mark:w0": old,
+    "mark:demo-0": day,
+    "attempt:1": { day, kind: "typing", value: "52 WPM" },
+    "attempt:2": { day, kind: "typing", value: "61 WPM" },
+    "attempt:3": { day, kind: "grades", value: { dsi: "45" } },
+    typing: "12 WPM",
+    grades: { dse: "89" },
+  }
+  const rows = records(db, day)
+  assert.equal(rows.length, 14)
+  assert(rows.some((r) => r.title === "Lesson"))
+  assert(rows.some((r) => r.day === old))
+  assert.equal(latest(db, "typing"), "61 WPM")
+  const partial = mergeRecords(
+    db,
+    deletions(
+      db,
+      day,
+      rows.find((r) => r.key === "attempt:2"),
+    ),
+  )
+  assert.equal(latest(partial, "typing"), "52 WPM")
+  assert.equal(records(partial, day).length, rows.length - 1)
+  const clean = mergeRecords(db, deletions(db, day))
+  assert.equal(records(clean, day).length, 0)
+  assert.equal(clean["day:" + day][0].done, false)
+  assert.equal(streakCount(clean, day), 0)
+  assert(
+    clean["course:demo"] &&
+      clean.config &&
+      clean["exam:next"] &&
+      clean["day:" + future] &&
+      clean["notes:" + future + ":next"],
+  )
+})
+test("Manifest icon sizes match and the offline worker only serves this project", async () => {
+  const manifest = JSON.parse(readFileSync("manifest.webmanifest", "utf8"))
+  assert.equal(manifest.scope, "./")
+  assert.equal(manifest.start_url, "./")
+  assert.equal(manifest.display, "standalone")
+  for (const icon of manifest.icons) {
+    const bytes = readFileSync(icon.src)
+    assert.equal(icon.sizes, bytes.readUInt32BE(16) + "x" + bytes.readUInt32BE(20))
+  }
+  const scope = "https://example.test/Summit/"
+  const files: string[] = [],
+    removed: string[] = []
+  const handlers: any = {}
+  let done: Promise<any>
+  const cache = {
+    addAll: async (reqs: Request[]) => reqs.forEach((r) => files.push(r.url)),
+    match: (url: string) => url,
+  }
+  runInNewContext(readFileSync("sw.js", "utf8"), {
+    self: {
+      registration: { scope },
+      skipWaiting: () => {},
+      clients: { claim: () => {} },
+      addEventListener: (type: string, fn: any) => (handlers[type] = fn),
+    },
+    URL,
+    Request,
+    Response,
+    caches: {
+      open: () => cache,
+      keys: () => ["unrelated", "summit-static:" + scope + ":old"],
+      delete: (key: string) => removed.push(key),
+    },
+    fetch: async () => {
+      throw Error("Offline")
+    },
+  })
+  const waitUntil = (p: Promise<any>) => {
+    done = p
+  }
+  handlers.install({ waitUntil })
+  await done
+  assert(files.length >= 12)
+  for (const url of files)
+    assert(url.startsWith(scope) && existsSync(url.slice(scope.length).split("?")[0]), url)
+  const index = readFileSync("index.html", "utf8")
+  for (const match of index.matchAll(/(?:href|src)="\.\/([^"]+)"/g))
+    assert(files.includes(scope + match[1]), match[1])
+  handlers.activate({ waitUntil })
+  await done
+  assert.deepEqual(removed, ["summit-static:" + scope + ":old"])
+  handlers.fetch({
+    request: { method: "GET", mode: "navigate", url: scope + "?from=home" },
+    respondWith: waitUntil,
+  })
+  assert.equal(await done, scope + "index.html")
+  handlers.fetch({
+    request: { method: "GET", url: "https://example.test/other/" },
+    respondWith: () => assert.fail(),
+  })
+})
+
+import { allTerms, courseIds, selectedGoals, planWeeks, topicEdits, termName } from "./custom"
+test("Students can add a semester, use its courses and keep earlier Semester 4 subjects", () => {
+  const db = {
+    terms: [...allTerms({}), { id: "spring", name: "Spring term" }],
+    activeTerm: "spring",
+    "course:art": {
+      custom: true,
+      term: "spring",
+      name: "Drawing",
+      topics: ["Sketching", "Rendering"],
+    },
+    "course:old": { custom: true, name: "Older subject", topics: ["An earlier subject"] },
+    "mark:art-0": day,
+  }
+  const subs = getSubjects(db)
+  assert.equal(allTerms(db).length, 9)
+  assert.equal(termName(db, "spring"), "Spring term")
+  assert.deepEqual(courseIds(db, "spring", subs), ["art"])
+  assert.deepEqual(courseIds(db, "4", subs), ["old"])
+  assert.equal(courseIds(db, "3", subs).length, 6)
+  assert.equal(dayTasks(db, initial(day), [], day, subs)[0].title, "Rendering")
+  const reordered = mergeRecords(
+    db,
+    topicEdits(db, "art", ["Sketching", "Rendering"], ["Rendering", "Sketching"]),
+  )
+  assert.equal(reordered["mark:art-1"], day)
+  assert.equal(reordered["mark:art-0"], undefined)
+})
+test("Roadmap changes drive class-day suggestions and week history follows its milestone", () => {
+  const d = "2027-01-11"
+  const db = {
+    first: d,
+    activeTerm: "6",
+    roadmapStart: d,
+    "course:ml": { custom: true, term: "6", name: "Applied ML", topics: ["Train a model"] },
+    "goal:career": {
+      title: "New job",
+      tasks: ["Practice an interview"],
+      icon: "Bookmark",
+      color: "#fff",
+      links: [],
+    },
+    goalOrder: ["career", "gate"],
+    hiddenGoals: ["gate"],
+    milestones: [
+      { id: "week-a", title: "Set up", detail: "Prepare a notebook" },
+      { id: "week-b", title: "Practice", detail: "Run a mock interview" },
+    ],
+    "mark:week-b": d,
+  }
+  assert.deepEqual(
+    selectedGoals(db).map(([k]) => k),
+    ["career"],
+  )
+  assert.equal(planWeeks(db).length, 2)
+  const instruction = { ...initial(d), phase: 3, semester: d }
+  const tasks = dayTasks(db, instruction, [], d, getSubjects(db))
+  assert.deepEqual(
+    tasks.map((t) => t.title),
+    ["Set up", "Train a model"],
+  )
+  const reordered = { ...db, milestones: [...db.milestones].reverse() }
+  assert.equal(records(reordered, d)[0].title, "Practice")
+  assert.equal(records(reordered, d)[0].detail, "Week 1")
+  assert.equal(dayTasks(reordered, instruction, [], d, getSubjects(reordered))[0].title, "Practice")
+  assert.equal(mergeRecords(db, deletions(db, d)).milestones.length, 2)
+})

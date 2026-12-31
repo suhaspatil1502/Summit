@@ -1,3 +1,12 @@
+import {
+  everyGoal,
+  selectedGoals,
+  termId,
+  termName,
+  courseIds,
+  planWeeks,
+  academicEdit,
+} from "./custom"
 import { bank, baseCourses, weeks, subjects, type Subject } from "./content"
 export type Task = {
   id: string
@@ -32,6 +41,7 @@ export type Mistake = {
 }
 export type Config = {
   phase: number
+  classLabel?: string
   phaseFrom: string
   first: string
   semester: string
@@ -90,6 +100,13 @@ export function getSubjects(db: DB): Record<string, Subject> {
   return {
     ...subjects,
     ...Object.fromEntries(
+      Object.entries(everyGoal(db)).map(([k, g]) => [
+        k,
+        { name: g.title, color: g.color, icon: g.icon, topics: g.tasks },
+      ]),
+    ),
+    sem4: { ...subjects.sem4, name: termName(db, termId(db, 3)) },
+    ...Object.fromEntries(
       Object.entries(db)
         .filter(([k, v]) => k.startsWith("course:") && v)
         .map(([k, v]) => [k.split(":")[1], v]),
@@ -115,7 +132,7 @@ export function attendance(c: Config, exams: Exam[], day: string) {
     .filter((x) => x.day === day)
     .map((e) => ({ time: e.report, end: e.end, title: e.title }))
   if (!items.length && phaseFor(c, exams, day) === 3 && dow(day) !== 0 && (c.sat || dow(day) !== 6))
-    items.push({ time: "09:00", end: "17:00", title: "Semester 4 classes" })
+    items.push({ time: "09:00", end: "17:00", title: (c.classLabel || "Semester 4") + " classes" })
   return items
 }
 export const reviewed = (db: DB, key: string) => db["mark:" + key]
@@ -131,6 +148,10 @@ export function samples(
     next = upcoming[0],
     campus = attendance(c, exams, d)
   const n = Math.max(0, delta(d, c.first))
+  const term = termId(db, phase)
+  const courses = courseIds(db, term, subs)
+  const own = !!(db.activeTerm || db.terms || courses.some((k) => subs[k]?.custom))
+  const pool = own ? (courses.length ? courses : ["other"]) : baseCourses
   const list: Task[] = []
   function task(sub: string, title: string, min: number, time = "", notes = "", drill = "") {
     list.push({
@@ -146,9 +167,18 @@ export function samples(
   function learn(sub: string, i: number, min: number, t: string) {
     let topics = bank[sub] || []
     if (!topics.length) {
+      const titles = subs[sub]?.topics || []
+      let start = i % Math.max(titles.length, 1)
+      for (let j = 0; j < titles.length; j++) {
+        const idx = (start + j) % titles.length
+        if (!reviewed(db, sub + "-" + idx)) {
+          start = idx
+          break
+        }
+      }
       task(
         sub,
-        "Practise one weak topic",
+        titles[start] || "Practise one weak topic",
         min,
         t,
         "Write an answer from memory. Mark it and redo the part you missed.",
@@ -209,8 +239,29 @@ export function samples(
         "Write down one thing to do differently next time. Check the next assessment date in Planner.",
       )
   } else if (phase === 3) {
-    const week = weeks[Math.max(0, Math.floor(delta(d, c.semester || c.phaseFrom) / 7)) % 12]
-    if (campus.length) {
+    const plans = planWeeks(db)
+    const weekNo = Math.floor(delta(d, db.roadmapStart || c.semester || c.phaseFrom) / 7)
+    const milestone = plans[weekNo]
+    const week = weeks[Math.max(0, weekNo) % weeks.length]
+    if (academicEdit(db)) {
+      const goals = selectedGoals(db)
+      const picks = goals
+        .flatMap(([id, g]) => g.tasks.map((t, i) => ({ id, t, done: reviewed(db, id + "-" + i) })))
+        .filter((r) => !r.done)
+      const goal = picks[n % Math.max(picks.length, 1)]
+      const subject = courses.length ? courses[n % courses.length] : "sem4"
+      if (milestone)
+        task(
+          goal?.id || subject,
+          milestone.title,
+          30,
+          campus.length ? "06:45" : "08:00",
+          milestone.detail,
+        )
+      else if (goal) task(goal.id, goal.t, 30, campus.length ? "06:45" : "08:00")
+      learn(subject, n, 60, campus.length ? "19:30" : "09:15")
+      if (!campus.length && goal && milestone) task(goal.id, goal.t, 45, "10:30")
+    } else if (campus.length) {
       const morning = [
         "",
         "Percentages & mental maths",
@@ -227,7 +278,7 @@ export function samples(
         "06:45",
         "Use one short exercise and correct every error. Weekly theme · " + week[0],
       )
-      const k = Object.keys(subs).filter((k) => subs[k].custom)
+      const k = courses
       task(
         k.length ? k[n % k.length] : "sem4",
         "Review today’s hardest lecture",
@@ -275,7 +326,7 @@ export function samples(
       )
     }
   } else if (phase === 2 || (next?.type === "Lab" && delta(next.day, d) <= 2)) {
-    const k = next?.sub || ["ds", "os", "ddco", "web", "git"][n % 5]
+    const k = next?.sub || (own ? pool[n % pool.length] : ["ds", "os", "ddco", "web", "git"][n % 5])
     lab(k)
     task(
       k,
@@ -299,7 +350,7 @@ export function samples(
       "Check record signatures, reporting time, room, equipment and permitted software.",
     )
   } else if (phase === 1 || (next && delta(next.day, d) <= 1)) {
-    const k = next?.sub || baseCourses[n % 5]
+    const k = next?.sub || pool[n % pool.length]
     learn(k, n, 45, "08:30")
     task(
       k,
@@ -324,7 +375,9 @@ export function samples(
     )
   } else {
     const k = next?.sub
-    const keys = k ? [k, ...baseCourses.filter((x) => x !== k)].slice(0, 5) : baseCourses
+    const start = pool.length > 5 ? n % pool.length : 0
+    const rotated = [...pool.slice(start), ...pool.slice(0, start)]
+    const keys = (k ? [k, ...rotated.filter((x) => x !== k)] : rotated).slice(0, 5)
     keys.forEach((key, i) =>
       learn(key, n, [30, 45, 45, 45, 45][i], ["08:30", "09:15", "10:30", "14:00", "16:00"][i]),
     )

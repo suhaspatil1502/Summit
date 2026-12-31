@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef, type CSSProperties } from "react"
 import {
   LayoutDashboard,
+  SlidersHorizontal,
+  ArrowUp,
+  ArrowRight,
   CalendarDays,
   BookOpen,
   Map,
@@ -61,9 +64,14 @@ import {
   CalendarClock,
   Hourglass,
   HardDrive,
+  UserRound,
+  History as HistoryIcon,
+  LogOut,
+  LockKeyhole,
+  LogIn,
   PlusCircle,
 } from "lucide-react"
-import { bank, baseCourses, subjects, phases, paths, weeks, palette, type Subject } from "./content"
+import { bank, phases, paths, palette, type Subject } from "./content"
 import {
   type Task,
   type Exam,
@@ -93,6 +101,22 @@ import {
   isOverlap,
   streakCount,
 } from "./model"
+import { type Profile } from "./vault"
+import { type Installer } from "./Install"
+import { History } from "./History"
+import { latest } from "./recordList"
+import {
+  allTerms,
+  termName,
+  termId,
+  courseIds,
+  everyGoal,
+  selectedGoals,
+  planWeeks,
+  asList,
+  topicEdits,
+  originalNote,
+} from "./custom"
 import { useRecords } from "./store"
 import { TimerPanel, useTimer } from "./Timer"
 import { Grades, Typing, Budget, Dialog } from "./tools"
@@ -141,29 +165,82 @@ function Bar({ value }: { value: number }) {
 const tabTitle = ["Plan your week", "Your subjects", "Your roadmap", "Your progress"]
 const colorName = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1)
 type Open = { kind: string; [key: string]: any }
-export default function Summit({ initialTime }: { initialTime: number }) {
+export default function Summit({
+  initialTime,
+  profile,
+  exit,
+  installer,
+}: {
+  initialTime: number
+  profile: Profile | null
+  exit: () => void
+  installer: Installer
+}) {
   const [stamp, setStamp] = useState(initialTime)
   const today = dayKey(stamp),
     hour = new Date(stamp + 198e5).getUTCHours()
-  const [active, page] = useState(0),
+  const [active, page] = useState(() =>
+      Math.max(0, pages.map((v) => v.toLowerCase()).indexOf(location.hash.slice(1))),
+    ),
     [planDay, setDate] = useState(today),
     [popup, modal] = useState<Open | null>(null)
   const [toast, msg] = useState(""),
     [warning, warn] = useState(""),
-    [area, setArea] = useState("college"),
+    [area, setArea] = useState(""),
     [period, setPeriod] = useState(0)
   const timeout = useRef<any>(null)
-  const { db, patch, status, key } = useRecords(today)
-  const cfg: Config = { ...initial(today), ...db.config, first: db.first || today }
+  const { db, patch, status, backup, flush, error: storageError } = useRecords(today, profile)
+  const guest = !profile
+  const typing = latest(db, "typing")
+  const leave = async () => {
+    if (guest && !confirm("Leave guest mode? This temporary session and its work will be lost."))
+      return
+    if (!(await flush()) && !confirm("Some changes couldn’t be saved. Leave without saving them?"))
+      return
+    exit()
+  }
+  const cfg: Config = {
+    ...initial(today),
+    ...db.config,
+    first: db.first || today,
+    classLabel: termName(db, termId(db, 3)),
+  }
   const subs = getSubjects(db),
     exams = allExams(db),
     upcoming = exams.filter((e) => e.day >= today)
   const phase = (d: string) => phaseFor(cfg, exams, d)
+  const terms = allTerms(db)
+  const currentTerm = termId(db, phase(today))
+  const selectedTerm =
+    terms.find((t) => t.id === area) || terms.find((t) => t.id === currentTerm) || terms[0]
+  const currentCourses = courseIds(db, currentTerm, subs)
+  const goals = everyGoal(db)
+  const milestones = planWeeks(db)
+  const startOfPlan = db.roadmapStart || cfg.semester
+  const phaseNames = phases.map((p, i) => (i === 3 ? "Regular classes" : p))
+  const changesForPlan = (edits: DB) => {
+    if (!db["day:" + today]) return edits
+    const keep = tasks.filter((t) => t.done || t.manual)
+    const next = { ...db, ...edits, ["day:" + today]: null }
+    const gen = dayTasks(next, cfg, exams, today, getSubjects(next))
+    return {
+      ...edits,
+      ["day:" + today]: [
+        ...keep,
+        ...gen.filter(
+          (t) =>
+            !keep.some((v) => v.id === t.id) && !conflict(t, keep, attendance(cfg, exams, today)),
+        ),
+      ],
+    }
+  }
   const list = (d: string) => dayTasks(db, cfg, exams, d, subs)
   const tasks = list(today)
   const sessions = extract<Session>(db, "log"),
     mistakes = extract<Mistake>(db, "error").sort((a, b) => b.day.localeCompare(a.day))
-  const due = mistakes.filter((v) => v.level < 2 && delta(today, v.day) >= (v.level === 0 ? 2 : 7))
+  const due = guest
+    ? []
+    : mistakes.filter((v) => v.level < 2 && delta(today, v.day) >= (v.level === 0 ? 2 : 7))
   const focus = (d: string) =>
     sessions.filter((v) => v.day === d).reduce((a, b) => a + b.seconds, 0)
   const total = (ts: Task[]) => ts.reduce((n, t) => n + t.min, 0)
@@ -182,7 +259,13 @@ export default function Summit({ initialTime }: { initialTime: number }) {
     warn("")
     modal(null)
   }
-  const ctl = useTimer(key, cfg.times, (log) => patch({ ["log:" + log.id]: log }), notify)
+  const ctl = useTimer(
+    db.timer,
+    (timer) => patch({ timer }),
+    cfg.times,
+    (log) => patch({ ["log:" + log.id]: log }),
+    notify,
+  )
   const { timer } = ctl
   useEffect(() => {
     const fromHash = () => {
@@ -191,7 +274,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
       close()
       window.scrollTo(0, 0)
     }
-    fromHash()
+    window.scrollTo(0, 0)
     window.addEventListener("hashchange", fromHash)
     const tick = setInterval(() => setStamp(Date.now()), 30000)
     setStamp(Date.now())
@@ -205,9 +288,9 @@ export default function Summit({ initialTime }: { initialTime: number }) {
   }, [active, ctl.text, !!timer.end])
   const navigate = (i: number) => {
     if (i === 1) setDate(today)
-    if (i === 2) setArea("college")
     page(i)
-    window.location.hash = pages[i].toLowerCase()
+    if (window.location.hash !== "#" + pages[i].toLowerCase())
+      history.pushState(null, "", "#" + pages[i].toLowerCase())
     close()
     window.scrollTo(0, 0)
   }
@@ -237,12 +320,20 @@ export default function Summit({ initialTime }: { initialTime: number }) {
   const mark = (id: string) => patch({ ["mark:" + id]: db["mark:" + id] ? null : today })
   const score = (k: string, topics: string[]) =>
     topics.filter((_, i) => db["mark:" + k + "-" + i]).length
-  const subOptions = (custom = true) =>
+  const subOptions = (custom = true, selected = "") =>
     Object.entries(subs)
-      .filter(([id, s]) => custom || bank[id] || s.custom || id === "sem4")
+      .filter(
+        ([id, s]) =>
+          id === selected ||
+          (bank[id] || s.custom
+            ? currentCourses.includes(id) || s.custom
+            : id === "sem4" || (custom && (!goals[id] || !db.hiddenGoals?.includes(id)))),
+      )
+      .sort(([a], [b]) => Number(currentCourses.includes(b)) - Number(currentCourses.includes(a)))
       .map(([k, s]) => (
         <option key={k} value={k}>
           {s.name}
+          {s.custom ? " · " + termName(db, s.term || "4") : ""}
         </option>
       ))
   const examBtn = (
@@ -256,7 +347,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
   const smallPhase = (d: string) => (
     <button className="phase" onClick={() => open("phase")}>
       <GraduationCap size={17} />
-      Semester {phase(d) === 3 ? 4 : 3} <i /> {phases[phase(d)]} <ChevronDown size={15} />
+      {termName(db, termId(db, phase(d)))} <i /> {phaseNames[phase(d)]} <ChevronDown size={15} />
     </button>
   )
   const intro = (text: string, action?: React.ReactNode) => (
@@ -416,7 +507,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
             <Pencil size={16} />
           </button>
         ))}
-        {active === 1 && exams.some((e) => e.day < today) && (
+        {!guest && active === 1 && exams.some((e) => e.day < today) && (
           <details>
             <summary>Past exams</summary>
             {exams
@@ -480,7 +571,9 @@ export default function Summit({ initialTime }: { initialTime: number }) {
                 due.map(renderError)
               ) : (
                 <p className="helper">
-                  No reviews due today. Revisit mistakes after 2 days and again after 7 days.
+                  {guest
+                    ? "Sign in to keep mistakes for review after this session."
+                    : "No reviews due today. Revisit mistakes after 2 days and again after 7 days."}
                 </p>
               )}
             </section>
@@ -643,33 +736,69 @@ export default function Summit({ initialTime }: { initialTime: number }) {
     )
   }
   function subjectView() {
-    const custom = Object.keys(subs).filter((k) => subs[k].custom)
-    const keys = area === "college" ? [...baseCourses, "git"] : custom
+    const keys = courseIds(db, selectedTerm.id, subs)
     return (
       <>
         {intro(
-          "Open a topic for a practice question. Tick it when you can solve it unaided.",
+          "Choose a semester and add your syllabus. Tap a topic to practise or schedule it.",
           <button className="primary" onClick={() => open("grades")}>
             <Calculator size={18} />
             Grade calculator
           </button>,
         )}
-        <div className="switch-line">
-          <div className="seg">
-            {["Semester 3", "Semester 4"].map((x, i) => (
-              <button
-                className={i === (area === "college" ? 0 : 1) ? "chosen" : ""}
-                key={x}
-                onClick={() => setArea(i ? "next" : "college")}
-              >
-                {x}
-              </button>
-            ))}
+        <div className="term-controls">
+          <div className="term-choice">
+            <select
+              value={selectedTerm.id}
+              aria-label="Semester"
+              onChange={(e) => setArea(e.target.value)}
+            >
+              {terms.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                  {t.id === currentTerm ? " · Current" : ""}
+                </option>
+              ))}
+            </select>
+            <button
+              className="icon"
+              aria-label="Edit semester"
+              title="Edit semester"
+              onClick={() => open("term", { term: selectedTerm })}
+            >
+              <Pencil size={17} />
+            </button>
           </div>
-          <button className="secondary" onClick={() => open("subject")}>
+          <button className="secondary" onClick={() => open("term")}>
+            <Plus size={16} />
+            Add semester
+          </button>
+          <button className="primary" onClick={() => open("subject")}>
             <Plus size={16} />
             Add subject
           </button>
+        </div>
+        <div className="term-status">
+          {selectedTerm.id === currentTerm ? (
+            <span>
+              <CheckCircle2 size={16} />
+              Used in the planner
+            </span>
+          ) : (
+            <button
+              className="link"
+              onClick={() => {
+                patch(changesForPlan({ activeTerm: selectedTerm.id }))
+                notify("Planner updated to " + selectedTerm.name)
+              }}
+            >
+              Use this semester in planner <ArrowRight size={15} />
+            </button>
+          )}
+          <small>
+            {keys.length} {keys.length === 1 ? "subject" : "subjects"} ·{" "}
+            {keys.reduce((n, k) => n + subs[k].topics.length, 0)} topics
+          </small>
         </div>
         <div className="twocol">
           {keys.map((k) => {
@@ -721,7 +850,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
         {!keys.length && (
           <section className="panel centered">
             <BookMarked className="violet" size={34} />
-            <h2>Set up Semester 4</h2>
+            <h2>Set up {selectedTerm.name}</h2>
             <p className="helper">Use your confirmed syllabus to add your subjects and topics.</p>
             <button className="primary" onClick={() => open("subject")}>
               Add first subject
@@ -739,14 +868,20 @@ export default function Summit({ initialTime }: { initialTime: number }) {
     return (
       <>
         {intro(
-          "Finish the semester first. Keep your next goals ready for when classes resume.",
-          <button className="secondary" onClick={() => open("budget", { d: today })}>
-            <Hourglass size={17} />
-            Time comparison
-          </button>,
+          "Choose your goals and turn each week into a plan you can follow.",
+          <div className="history-actions">
+            <button className="secondary" onClick={() => open("budget", { d: today })}>
+              <Hourglass size={17} />
+              Time comparison
+            </button>
+            <button className="primary" onClick={() => open("customize")}>
+              <SlidersHorizontal size={17} />
+              Customise
+            </button>
+          </div>,
         )}
         <div className="panel phases">
-          {phases.map((p, i) => (
+          {phaseNames.map((p, i) => (
             <button
               key={p}
               className={phase(today) === i ? "current" : ""}
@@ -762,9 +897,15 @@ export default function Summit({ initialTime }: { initialTime: number }) {
             <section className="panel">
               <div className="panel-top">
                 <h2>Long-term goals</h2>
-                <span className="faint">Tap to expand</span>
+                <button className="add" onClick={() => open("goal")}>
+                  <Plus size={16} />
+                  Add goal
+                </button>
               </div>
-              {Object.entries(paths).map(([k, p]) => {
+              {!selectedGoals(db).length && (
+                <p className="helper">Add a goal or choose which goals appear in Customise.</p>
+              )}
+              {selectedGoals(db).map(([k, p], index) => {
                 const sc = score(k, p.tasks)
                 return (
                   <details className="path" key={k} style={colored(subs[k])}>
@@ -772,13 +913,42 @@ export default function Summit({ initialTime }: { initialTime: number }) {
                       <Logo sub={subs[k]} />
                       <span className="grow">
                         <b>{p.title}</b>
-                        <small>{p.sub}</small>
+                        <small>
+                          {p.sub}
+                          {p.target &&
+                            " · Target " +
+                              dateLabel(p.target, {
+                                day: "numeric",
+                                month: "short",
+                                year: "numeric",
+                              })}
+                        </small>
                       </span>
                       <span className="count">
                         {sc}/{p.tasks.length}
                       </span>
                       <ChevronDown size={17} />
                     </summary>
+                    <div className="goal-tools">
+                      <button className="link" onClick={() => open("goal", { k })}>
+                        <Pencil size={15} />
+                        Edit goal
+                      </button>
+                      {index > 0 && (
+                        <button
+                          className="link"
+                          onClick={() => {
+                            const order: string[] = db.goalOrder || Object.keys(goals)
+                            patch(
+                              changesForPlan({ goalOrder: [k, ...order.filter((x) => x !== k)] }),
+                            )
+                          }}
+                        >
+                          <ArrowUp size={15} />
+                          Move to top
+                        </button>
+                      )}
+                    </div>
                     {p.tasks.map((t, i) => topicBtn(k, t, i, true))}
                     <div className="links">
                       {p.links.map(([n, l]) => (
@@ -801,48 +971,68 @@ export default function Summit({ initialTime }: { initialTime: number }) {
               </p>
             </section>
             <section className="panel">
-              <h2>After Semester 4</h2>
-              <p className="helper">
-                Compare your CS and DA results and shortlist three programmes in Semester 5. In
-                Semester 6, schedule a first eligible GATE attempt. In Semesters 7 and 8, finish a
-                research project, apply for internships and confirm the CGL degree cut-off.
+              <div className="panel-top">
+                <h2>Next steps</h2>
+                <button
+                  className="icon"
+                  aria-label="Edit next steps"
+                  onClick={() => open("customize")}
+                >
+                  <Pencil size={16} />
+                </button>
+              </div>
+              <p className="helper custom-note">
+                {db.nextSteps === undefined
+                  ? originalNote
+                  : db.nextSteps || "Add a note about what comes next."}
               </p>
             </section>
           </div>
           <div className="stack">
             <section className="panel">
               <div className="panel-top">
-                <h2>12-week plan</h2>
-                <button aria-label="Set term start" className="icon" onClick={() => open("phase")}>
-                  <CalendarDays size={19} />
+                <h2>{milestones.length ? milestones.length + "-week plan" : "Weekly plan"}</h2>
+                <button className="add" onClick={() => open("week")}>
+                  <Plus size={16} />
+                  Add week
                 </button>
               </div>
-              <p className="helper">
-                {cfg.semester
+              <button className="link plan-begins" onClick={() => open("customize")}>
+                <CalendarDays size={16} />
+                {startOfPlan
                   ? "From " +
-                    dateLabel(cfg.semester, { year: "numeric", month: "short", day: "numeric" })
-                  : "Begins when Semester 4 classes resume."}{" "}
-                Include a timed SSC check in weeks 4, 8 and 12.
-              </p>
-              {weeks.map(([a, b], i) => (
-                <div className="week-goal" key={i}>
+                    dateLabel(startOfPlan, { year: "numeric", month: "short", day: "numeric" })
+                  : "Set a start date"}
+              </button>
+              {!milestones.length && (
+                <p className="helper">Add a week to begin your own schedule.</p>
+              )}
+              {milestones.map((w, i) => (
+                <div className="week-goal" key={w.id}>
                   <button
                     aria-label={"Complete week " + (i + 1)}
                     role="checkbox"
-                    aria-checked={!!db["mark:w" + i]}
-                    className={"check" + (db["mark:w" + i] ? " checked" : "")}
-                    onClick={() => mark("w" + i)}
+                    aria-checked={!!db["mark:" + w.id]}
+                    className={"check" + (db["mark:" + w.id] ? " checked" : "")}
+                    onClick={() => mark(w.id)}
                   >
-                    {db["mark:w" + i] && <Check size={14} />}
+                    {db["mark:" + w.id] && <Check size={14} />}
                   </button>
-                  <div>
+                  <div className="grow">
                     <small>
                       Week {i + 1}
-                      {cfg.semester ? " · " + md(move(cfg.semester, 7 * i)) : ""}
+                      {startOfPlan ? " · " + md(move(startOfPlan, 7 * i)) : ""}
                     </small>
-                    <b>{a}</b>
-                    <p>{b}</p>
+                    <b>{w.title}</b>
+                    <p>{w.detail}</p>
                   </div>
+                  <button
+                    className="icon"
+                    aria-label={"Edit week " + (i + 1)}
+                    onClick={() => open("week", { w, i })}
+                  >
+                    <Pencil size={16} />
+                  </button>
                 </div>
               ))}
             </section>
@@ -868,6 +1058,58 @@ export default function Summit({ initialTime }: { initialTime: number }) {
     )
   }
   function progress() {
+    if (guest)
+      return (
+        <>
+          {intro(
+            "Study tools are available throughout your guest session.",
+            <button className="primary" onClick={() => open("session")}>
+              <Plus size={17} />
+              Log study time
+            </button>,
+          )}
+          <div className="split">
+            <section className="panel">
+              <h2>
+                <LockKeyhole size={19} className="violet" />
+                Study history
+              </h2>
+              <p className="helper gate-guest-note">
+                Sign in or create a profile to save, browse and delete your history. Guest work
+                stays in this session only.
+              </p>
+              <button className="secondary" onClick={leave}>
+                <LogIn size={17} />
+                Go to sign in
+              </button>
+            </section>
+            <section className="panel">
+              <h2>Tools</h2>
+              <button className="entry" onClick={() => open("grades")}>
+                <Calculator size={18} />
+                Grade calculator
+              </button>
+              <button className="entry" onClick={() => open("typing")}>
+                <Keyboard size={18} />
+                Typing test
+              </button>
+              <button className="entry" onClick={() => open("budget", { d: today })}>
+                <Hourglass size={18} />
+                Time comparison
+              </button>
+              <button className="entry" onClick={() => open("test")}>
+                <Plus size={18} />
+                Log score
+              </button>
+              <button className="entry" onClick={() => open("mistake")}>
+                <NotebookPen size={18} />
+                Log mistake
+              </button>
+            </section>
+          </div>
+        </>
+      )
+
     const start = move(today, -6 + period * 7),
       days = Array.from({ length: 7 }, (_, i) => move(start, i))
     const totalSec = days.reduce((a, d) => a + focus(d), 0)
@@ -880,10 +1122,16 @@ export default function Summit({ initialTime }: { initialTime: number }) {
       <>
         {intro(
           "Track focused minutes, finished tasks and the questions you want to revisit.",
-          <button className="primary" onClick={() => open("session")}>
-            <Plus size={17} />
-            Log study time
-          </button>,
+          <div className="history-actions">
+            <button className="secondary" onClick={() => open("history")}>
+              <HistoryIcon size={17} />
+              Study history
+            </button>
+            <button className="primary" onClick={() => open("session")}>
+              <Plus size={17} />
+              Log study time
+            </button>
+          </div>,
         )}
         <div className="split">
           <div className="stack">
@@ -1007,7 +1255,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
               </button>
               <button className="entry" onClick={() => open("typing")}>
                 <Keyboard size={18} />
-                Typing test {db.typing && <small>Last · {db.typing}</small>}
+                Typing test {typing && <small>Last · {typing}</small>}
               </button>
               <button className="entry" onClick={() => open("budget", { d: today })}>
                 <Hourglass size={18} />
@@ -1043,6 +1291,58 @@ export default function Summit({ initialTime }: { initialTime: number }) {
         {body}
       </Dialog>
     )
+    if (kind === "history" && profile)
+      return wrap("Study history", <History db={db} today={today} patch={patch} />, true)
+    if (kind === "account")
+      return wrap(
+        "Account",
+        <div className="account-block">
+          <div className="install-info">
+            <img width="56" height="56" src="./icon-180.png" alt="" />
+            <div>
+              <b>{profile?.name || "Guest"}</b>
+              <p>{status}</p>
+            </div>
+          </div>
+          {profile ? (
+            <>
+              <p>
+                Your history is encrypted in this browser. Save a backup before clearing site data
+                or changing devices. Restoring requires your username and password.
+              </p>
+              <button className="primary" onClick={() => open("history")}>
+                <HistoryIcon size={18} />
+                Study history
+              </button>
+              <button className="secondary" onClick={backup}>
+                <Download size={17} />
+                Download encrypted backup
+              </button>
+            </>
+          ) : (
+            <p>
+              Guest mode lets you use the study tools without a saved history. Leaving or reloading
+              clears this session.
+            </p>
+          )}
+          {installer.available && (
+            <button
+              className="secondary"
+              onClick={() => {
+                close()
+                installer.install()
+              }}
+            >
+              <Download size={17} />
+              Install Summit
+            </button>
+          )}
+          <button className={guest ? "primary" : "secondary"} onClick={leave}>
+            <LogOut size={17} />
+            {guest ? "Leave guest mode and sign in" : "Sign out"}
+          </button>
+        </div>,
+      )
     const fail = (s: string) => {
       warn(s)
       return
@@ -1085,11 +1385,11 @@ export default function Summit({ initialTime }: { initialTime: number }) {
         />
       </label>
     )
-    const subject = (sub = "maths", all = true) => (
+    const subject = (sub = currentCourses[0] || "sem4", all = true) => (
       <label>
         Subject
         <select name="sub" defaultValue={sub}>
-          {subOptions(all)}
+          {subOptions(all, sub)}
         </select>
       </label>
     )
@@ -1181,7 +1481,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
               defaultValue={t?.title || popup.title}
             />
           </label>
-          {subject(t?.sub || popup.sub || "maths")}
+          {subject(t?.sub || popup.sub || currentCourses[0] || "sem4")}
           <div className="fields">
             {inputDate(d)}
             <label>
@@ -1398,7 +1698,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
                 <option>Lab</option>
               </select>
             </label>
-            {subject(ex?.sub || "maths", false)}
+            {subject(ex?.sub || currentCourses[0] || "sem4", false)}
           </div>
           <div className="fields">
             {inputDate(ex?.day || planDay)}
@@ -1452,9 +1752,9 @@ export default function Summit({ initialTime }: { initialTime: number }) {
               p = Number(f.phase),
               t = settings ? [Number(f.t0), Number(f.t1), Number(f.t2)] : cfg.times
             if (f.semester && p === 3 && f.semester > today)
-              return fail("Choose your current phase until the Semester 4 reopening date.")
+              return fail("Choose your current phase until classes reopen.")
             if (f.semester && p !== 3 && f.semester <= today)
-              return fail("Clear the past reopening date or select Semester 4.")
+              return fail("Clear the past reopening date or select Regular classes.")
             const change = p !== cfg.phase || f.semester !== cfg.semester || !!f.sat !== cfg.sat
             const config: Config = {
               ...cfg,
@@ -1464,10 +1764,17 @@ export default function Summit({ initialTime }: { initialTime: number }) {
               sat: !!f.sat,
               times: t,
             }
-            const next: DB = { config }
-            if (change && db["day:" + today]) {
+            const next: DB = { config, activeTerm: f.activeTerm || null }
+            config.classLabel = termName(db, f.activeTerm || "4")
+            if ((change || f.activeTerm !== (db.activeTerm || "")) && db["day:" + today]) {
               const keep = tasks.filter((t) => t.done || t.manual)
-              const gen = dayTasks({ ...db, ["day:" + today]: null }, config, exams, today, subs)
+              const gen = dayTasks(
+                { ...db, ...next, ["day:" + today]: null },
+                config,
+                exams,
+                today,
+                subs,
+              )
               next["day:" + today] = [
                 ...keep,
                 ...gen.filter((t) => !keep.some((k) => k.id === t.id)),
@@ -1477,12 +1784,25 @@ export default function Summit({ initialTime }: { initialTime: number }) {
           }}
         >
           <label>
+            Planner semester
+            <select name="activeTerm" defaultValue={db.activeTerm || ""}>
+              <option value="">
+                Automatic · {termName(db, "3")} to {termName(db, "4")}
+              </option>
+              {terms.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
             Current phase
             <select
               name="phase"
               defaultValue={cfg.semester && today >= cfg.semester ? 3 : cfg.phase}
             >
-              {phases.map((v, i) => (
+              {phaseNames.map((v, i) => (
                 <option key={v} value={i}>
                   {v}
                 </option>
@@ -1490,7 +1810,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
             </select>
           </label>
           <label>
-            Semester 4 reopening date (optional)
+            Classes begin (optional)
             <input
               type="date"
               min="2000-01-01"
@@ -1530,26 +1850,17 @@ export default function Summit({ initialTime }: { initialTime: number }) {
                   <HardDrive size={16} />
                   {status}
                 </p>
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => {
-                    const a = document.createElement("a")
-                    a.href = URL.createObjectURL(
-                      new Blob([JSON.stringify(db, null, 2)], { type: "application/json" }),
-                    )
-                    a.download = "Summit-" + today + ".json"
-                    a.click()
-                    setTimeout(() => URL.revokeObjectURL(a.href), 3000)
-                  }}
-                >
-                  <Download size={16} />
-                  Export my records
-                </button>
+                {profile && (
+                  <button type="button" className="link" onClick={backup}>
+                    <Download size={16} />
+                    Download encrypted backup
+                  </button>
+                )}
               </div>
               <small>
-                Progress is stored in this browser. Export a copy before clearing site data or
-                changing devices.
+                {guest
+                  ? "Guest work is cleared when you leave or reload."
+                  : "Back up your profile before clearing browser data or switching devices."}
               </small>
             </>
           )}
@@ -1564,8 +1875,8 @@ export default function Summit({ initialTime }: { initialTime: number }) {
         "Refresh your plan",
         <>
           <p className="bodycopy">
-            Replace unfinished suggestions for {md(d)} with tasks for {phases[phase(d)]}? Your own
-            tasks and completed work will stay.
+            Replace unfinished suggestions for {md(d)} with tasks for {phaseNames[phase(d)]}? Your
+            own tasks and completed work will stay.
           </p>
           <div className="form-end">
             <button className="secondary" onClick={close}>
@@ -1588,22 +1899,335 @@ export default function Summit({ initialTime }: { initialTime: number }) {
         </>,
       )
     }
+    if (kind === "term") {
+      const term = popup.term
+      const removable = term && !/^[1-8]$/.test(term.id)
+      return wrap(
+        term ? "Edit semester" : "Add semester",
+        <form
+          onSubmit={(e) => {
+            const f = getForm(e),
+              name = f.name.trim()
+            if (!name) return fail("Give your semester a name.")
+            if (terms.some((t) => t.id !== term?.id && t.name.toLowerCase() === name.toLowerCase()))
+              return fail("Choose a different semester name.")
+            const next = { id: term?.id || uid(), name, starter: !!f.starter }
+            const edits: DB = {
+              terms: term ? terms.map((t) => (t.id === next.id ? next : t)) : [...terms, next],
+            }
+            if (f.use) edits.activeTerm = next.id
+            setArea(next.id)
+            save(changesForPlan(edits), "Semester saved")
+          }}
+        >
+          <label>
+            Semester name
+            <input
+              name="name"
+              maxLength={42}
+              required
+              defaultValue={term?.name}
+              placeholder="e.g. Semester 9 or Spring term"
+            />
+          </label>
+          {term?.id === "3" && (
+            <label className="tick">
+              <input name="starter" type="checkbox" defaultChecked={term.starter} />
+              Show the six starter subjects
+            </label>
+          )}
+          {term?.id !== currentTerm && (
+            <label className="tick">
+              <input type="checkbox" name="use" />
+              Use this semester for planner suggestions
+            </label>
+          )}
+          <small>Switching semesters keeps your saved tasks and subject progress.</small>
+          {submit(
+            "Save semester",
+            removable
+              ? () => {
+                  if (term.id === currentTerm)
+                    return fail("Select another planner semester before removing this one.")
+                  if (courseIds(db, term.id, subs).length)
+                    return fail("Move your subjects to another semester first.")
+                  if (confirm("Remove this empty semester?")) {
+                    setArea("")
+                    save({ terms: terms.filter((t) => t.id !== term.id) }, "Semester removed")
+                  }
+                }
+              : undefined,
+          )}
+        </form>,
+      )
+    }
+    if (kind === "customize")
+      return wrap(
+        "Customise roadmap",
+        <form
+          onSubmit={(e) => {
+            const f = getForm(e)
+            const edits: DB = {
+              roadmapStart: f.start || null,
+              nextSteps: f.note.trim(),
+              hiddenGoals: Object.keys(goals).filter((k) => !f["show:" + k]),
+            }
+            if (f.empty) {
+              if (
+                !confirm(
+                  "Remove the weekly plan and its checkmarks? Your goals and scheduled tasks will remain.",
+                )
+              )
+                return
+              edits.milestones = []
+              for (const w of milestones) edits["mark:" + w.id] = null
+            }
+            save(changesForPlan(edits), "Roadmap saved")
+          }}
+        >
+          <label>
+            First week starts
+            <input
+              type="date"
+              name="start"
+              min="2000-01-01"
+              max="2099-12-31"
+              defaultValue={db.roadmapStart || ""}
+            />
+          </label>
+          <small>
+            Leave blank to follow your class start date. The weekly plan is used for regular class
+            days.
+          </small>
+          <h3>Show these goals</h3>
+          <div className="goal-options">
+            {Object.entries(goals).map(([k, g]) => (
+              <label className="tick" key={k}>
+                <input
+                  type="checkbox"
+                  name={"show:" + k}
+                  defaultChecked={!db.hiddenGoals?.includes(k)}
+                />
+                {g.title}
+              </label>
+            ))}
+          </div>
+          <small>
+            Hide any goals that don’t fit. You can bring them back with their progress later.
+          </small>
+          <label>
+            Next steps
+            <textarea
+              name="note"
+              maxLength={1500}
+              rows={4}
+              defaultValue={db.nextSteps ?? originalNote}
+            />
+          </label>
+          {milestones.length > 0 && (
+            <label className="tick">
+              <input type="checkbox" name="empty" />
+              Start with an empty weekly plan
+            </label>
+          )}
+          {submit("Save roadmap")}
+        </form>,
+      )
+    if (kind === "goal") {
+      const k: string = popup.k,
+        g = goals[k]
+      const order: string[] = db.goalOrder || Object.keys(goals)
+      return wrap(
+        g ? "Edit goal" : "Add goal",
+        <form
+          onSubmit={(e) => {
+            const f = getForm(e),
+              title = f.title.trim(),
+              items = asList(f.tasks),
+              id = k || "goal-" + uid()
+            if (!title || !items.length) return fail("Add a title and at least one step.")
+            if (
+              Object.entries(goals).some(
+                ([id, v]) => id !== k && v.title.toLowerCase() === title.toLowerCase(),
+              )
+            )
+              return fail("Choose a different goal name.")
+            save(
+              changesForPlan({
+                ["goal:" + id]: {
+                  title,
+                  sub: f.description.trim(),
+                  target: f.target,
+                  tasks: items,
+                  icon: g?.icon || "Bookmark",
+                  color: g?.color || palette[order.length % palette.length],
+                  links: g?.links || [],
+                },
+                goalOrder: k ? order : [id, ...order],
+                ...topicEdits(db, id, g?.tasks || [], items),
+              }),
+              "Goal saved",
+            )
+          }}
+        >
+          <label>
+            Goal name
+            <input
+              name="title"
+              placeholder="e.g. Learn data analysis"
+              required
+              maxLength={65}
+              defaultValue={g?.title}
+            />
+          </label>
+          <label>
+            Description
+            <input
+              name="description"
+              maxLength={160}
+              defaultValue={g?.sub}
+              placeholder="What do you want to accomplish?"
+            />
+          </label>
+          <label>
+            Target date (optional)
+            <input
+              type="date"
+              name="target"
+              min="2000-01-01"
+              max="2099-12-31"
+              defaultValue={g?.target}
+            />
+          </label>
+          <label>
+            Steps, one per line
+            <textarea
+              name="tasks"
+              rows={7}
+              required
+              maxLength={6000}
+              defaultValue={g?.tasks.join("\n")}
+              placeholder={"Complete a tutorial\nAnalyse a dataset\nPresent the results"}
+            />
+          </label>
+          {g && (
+            <small>
+              Completed steps keep their ticks when reordered. Editing a step’s wording resets its
+              tick.
+            </small>
+          )}
+          {submit(
+            "Save goal",
+            g && !paths[k]
+              ? () => {
+                  if (
+                    confirm(
+                      "Delete this goal and its checklist? Existing planner tasks will remain.",
+                    )
+                  )
+                    save(
+                      changesForPlan({
+                        ["goal:" + k]: null,
+                        goalOrder: order.filter((v) => v !== k),
+                        ...topicEdits(db, k, g.tasks, []),
+                      }),
+                      "Goal removed",
+                    )
+                }
+              : undefined,
+          )}
+        </form>,
+      )
+    }
+    if (kind === "week") {
+      const w = popup.w
+      return wrap(
+        w ? "Edit week " + (popup.i + 1) : "Add week",
+        <form
+          onSubmit={(e) => {
+            const f = getForm(e)
+            if (!f.title.trim()) return fail("Add the weekly milestone.")
+            const list = milestones.filter((m) => m.id !== w?.id)
+            list.splice(Number(f.pos) - 1, 0, {
+              id: w?.id || "week-" + uid(),
+              title: f.title.trim(),
+              detail: f.detail.trim(),
+            })
+            save(changesForPlan({ milestones: list }), "Weekly plan saved")
+          }}
+        >
+          <label>
+            Week number
+            <input
+              type="number"
+              name="pos"
+              min="1"
+              max={milestones.length + (w ? 0 : 1)}
+              required
+              defaultValue={w ? popup.i + 1 : milestones.length + 1}
+            />
+          </label>
+          <label>
+            Milestone
+            <input
+              name="title"
+              maxLength={100}
+              required
+              defaultValue={w?.title}
+              placeholder="e.g. Build a small web app"
+            />
+          </label>
+          <label>
+            What will you do?
+            <textarea
+              name="detail"
+              rows={4}
+              maxLength={600}
+              defaultValue={w?.detail}
+              placeholder="Add specific steps or a success measure."
+            />
+          </label>
+          <small>
+            Change the week number to move this milestone. Other weeks shift automatically.
+          </small>
+          {submit(
+            "Save week",
+            w
+              ? () => {
+                  if (confirm("Remove this week and shift the following weeks up?"))
+                    save(
+                      changesForPlan({
+                        milestones: milestones.filter((x) => x.id !== w.id),
+                        ["mark:" + w.id]: null,
+                      }),
+                      "Week removed",
+                    )
+                }
+              : undefined,
+          )}
+        </form>,
+      )
+    }
     if (kind === "subject") {
       const s = subs[popup.k],
         k = popup.k
       return wrap(
-        s ? "Edit subject" : "Add Semester 4 subject",
+        s ? "Edit subject" : "Add subject",
         <form
           onSubmit={(e) => {
             const f = getForm(e),
               id = k || uid(),
-              topics = f.topics
-                .split("\n")
-                .map((v) => v.trim())
-                .filter(Boolean)
+              topics = asList(f.topics)
             if (!f.name.trim()) return fail("Enter a subject name.")
+            if (
+              courseIds(db, f.term, subs).some(
+                (q) => q !== k && subs[q].name.toLowerCase() === f.name.trim().toLowerCase(),
+              )
+            )
+              return fail("This subject already exists in that semester.")
             const edits: DB = {
               ["course:" + id]: {
+                term: f.term,
                 name: f.name.trim(),
                 topics,
                 icon: "NotebookTabs",
@@ -1611,14 +2235,23 @@ export default function Summit({ initialTime }: { initialTime: number }) {
                 custom: true,
               },
             }
-            if (k)
-              for (let j = 0; j < Math.max(topics.length, s.topics.length); j++)
-                edits["mark:" + id + "-" + j] =
-                  db["mark:" + id + "-" + s.topics.indexOf(topics[j])] || null
-            setArea("next")
-            save(edits, "Subject saved")
+            setArea(f.term)
+            save(
+              changesForPlan({ ...edits, ...topicEdits(db, id, s?.topics || [], topics) }),
+              "Subject saved",
+            )
           }}
         >
+          <label>
+            Semester
+            <select name="term" defaultValue={s ? s.term || "4" : selectedTerm.id}>
+              {terms.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>
             Subject
             <input name="name" required maxLength={55} defaultValue={s?.name} />
@@ -1632,7 +2265,10 @@ export default function Summit({ initialTime }: { initialTime: number }) {
             k
               ? () => {
                   if (confirm("Remove this subject? Existing tasks will stay in your planner."))
-                    save({ ["course:" + k]: null }, "Subject removed")
+                    save(
+                      changesForPlan({ ["course:" + k]: null, ...topicEdits(db, k, s.topics, []) }),
+                      "Subject removed",
+                    )
                 }
               : undefined,
           )}
@@ -1658,7 +2294,7 @@ export default function Summit({ initialTime }: { initialTime: number }) {
                   seconds: Number(x.min) * 60,
                 },
               },
-              "Study time saved",
+              guest ? "Study time counted for this session" : "Study time saved",
             )
           }}
         >
@@ -1745,7 +2381,9 @@ export default function Summit({ initialTime }: { initialTime: number }) {
               return fail("Write the problem and the correction.")
             save(
               { ["error:" + id]: { ...x, id, level: 0, day: today } },
-              "Review scheduled for " + md(move(today, 2)),
+              guest
+                ? "Guest mode · no review history saved"
+                : "Review scheduled for " + md(move(today, 2)),
             )
           }}
         >
@@ -1772,7 +2410,10 @@ export default function Summit({ initialTime }: { initialTime: number }) {
               id = v?.id || uid()
             if (!data.title.trim() || Number(data.score) > Number(data.max))
               return fail("Check the test name and total marks.")
-            save({ ["test:" + id]: { ...data, id } }, "Practice score saved")
+            save(
+              { ["test:" + id]: { ...data, id } },
+              guest ? "Guest mode · no score history saved" : "Practice score saved",
+            )
           }}
         >
           <label>
@@ -1822,11 +2463,30 @@ export default function Summit({ initialTime }: { initialTime: number }) {
     if (kind === "budget")
       return wrap("Compare time budgets", <Budget d={d} c={cfg} exams={exams} tasks={list(d)} />)
     if (kind === "typing")
-      return wrap("Typing test", <Typing onResult={(v) => patch({ typing: v })} />)
+      return wrap(
+        "Typing test",
+        <Typing
+          onResult={(v) =>
+            profile && patch({ ["attempt:" + uid()]: { kind: "typing", day: today, value: v } })
+          }
+        />,
+      )
     if (kind === "grades")
       return wrap(
         "O grade calculator",
-        <Grades db={db} subs={subs} save={(v) => save({ grades: v }, "Marks saved")} />,
+        <Grades
+          courses={active === 2 ? courseIds(db, selectedTerm.id, subs) : currentCourses}
+          db={guest ? {} : { grades: latest(db, "grades") }}
+          subs={subs}
+          save={(v) =>
+            guest
+              ? (close(), notify("Guest mode · marks are not saved"))
+              : save(
+                  { ["attempt:" + uid()]: { kind: "grades", day: today, value: v } },
+                  "Marks saved",
+                )
+          }
+        />,
         true,
       )
     return null
@@ -1855,13 +2515,30 @@ export default function Summit({ initialTime }: { initialTime: number }) {
             })}
           </nav>
           <div className="utility">
+            {profile && (
+              <button
+                className="streak"
+                onClick={() => navigate(4)}
+                title="Finish a task or log a minute of focus each day"
+              >
+                <Flame size={19} strokeWidth={1.8} />
+                {streak}-day<span> streak</span>
+              </button>
+            )}
             <button
-              className="streak"
-              onClick={() => navigate(4)}
-              title="Finish a task or log a minute of focus each day"
+              aria-label="Account"
+              title={profile ? profile.name + " · Account" : "Guest · Account"}
+              className={"account-button" + (guest ? " is-guest" : "")}
+              onClick={() => open("account")}
             >
-              <Flame size={19} strokeWidth={1.8} />
-              {streak}-day<span> streak</span>
+              {guest ? (
+                <>
+                  <UserRound size={16} />
+                  Guest
+                </>
+              ) : (
+                profile.name.slice(0, 1).toUpperCase()
+              )}
             </button>
             <button
               className="icon settings"
@@ -1873,6 +2550,11 @@ export default function Summit({ initialTime }: { initialTime: number }) {
           </div>
         </div>
       </header>
+      {storageError && (
+        <div role="alert" className="notice shell">
+          {storageError}
+        </div>
+      )}
       <main className="shell">{[home, planner, subjectView, roadmap, progress][active]()}</main>
       {ctl.active && (
         <button
